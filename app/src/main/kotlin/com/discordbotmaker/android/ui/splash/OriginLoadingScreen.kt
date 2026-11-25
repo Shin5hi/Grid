@@ -1,257 +1,642 @@
 package com.discordbotmaker.android.ui.splash
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.discordbotmaker.android.ui.theme.AppColors
-import kotlinx.coroutines.delay
+import com.discordbotmaker.android.model.AppLang
+import com.discordbotmaker.android.ui.components.GridLogo
+import com.discordbotmaker.android.ui.theme.NeonColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 
-// --- Grid Origin --- Animated Loading Screen ---
-//
-// The official branded loading screen for the Grid Origin engine.
-// Grid Origin is the bot/server creation engine powering the app.
-//
-// Visual design:
-// - Official Charcoal (#313338) solid background (AppColors.Background)
-// - Centered blocky "G" logo in Blurple (#5865F2) rounded square
-// - Continuous smooth circular sweep/ring animation using InfiniteTransition
-// - "Grid Origin" title (bold, white) below the logo
-// - "Create, Organize, Move Forward." slogan (smaller, light gray) below the title
-// - Staged entrance animation: logo scale-in -> text fade -> slogan fade
-// - Auto-navigates after the entrance sequence completes
-//
-// ---
+private const val GRID_AUTH_BASE_URL =
+    "https://ais-dev-dvv4dhgxvlhnchsq3d7orf-224853954617.europe-west2.run.app"
 
-/**
- * The Blurple sweep ring that rotates continuously around the "G" logo.
- * Uses [rememberInfiniteTransition] for a smooth, never-ending circular arc sweep.
- */
-/**
- * Draws a continuously rotating sweep arc with a pulsing glow.
- *
- * @param modifier Modifier applied to the ring canvas.
- * @param ringSize Diameter of the ring.
- * @param strokeWidth Width of the ring stroke.
- * @param sweepColor Base color for the track and animated arc.
- * @param durationMs Duration of one rotation in milliseconds.
- */
 @Composable
-fun SweepLoadingRing(
-    modifier: Modifier = Modifier,
-    ringSize: Dp = 140.dp,
-    strokeWidth: Dp = 3.dp,
-    sweepColor: Color = AppColors.Primary,
-    durationMs: Int = 1400
+fun OriginLoadingScreen(
+    lang: AppLang = AppLang.EN,
+    initialUsername: String = "",
+    initialContact: String = "",
+    initialVerified: Boolean = false,
+    initialDiscordId: String = "",
+    deepLinkUri: Uri? = null,
+    onConsumeDeepLink: () -> Unit = {},
+    onComplete: (discordUsername: String, discordContact: String, verified: Boolean, discordId: String) -> Unit
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "sweepRing")
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    // Rotation angle --- full 360 continuous loop
-    val rotationAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMs, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sweepRotation"
-    )
+    var coverStep by remember { mutableIntStateOf(if (deepLinkUri != null) 2 else 1) }
+    var discordUsername by remember { mutableStateOf(initialUsername) }
+    var discordContact by remember { mutableStateOf(initialContact) }
+    var verifiedUsername by remember { mutableStateOf(if (initialVerified) initialUsername else "") }
+    var verifiedDiscordId by remember { mutableStateOf(if (initialVerified) initialDiscordId else "") }
+    var officialVerified by remember { mutableStateOf(initialVerified) }
+    var isVerifying by remember { mutableStateOf(false) }
+    var oauthError by remember { mutableStateOf("") }
 
-    // Pulsing glow alpha for the ring trail
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 0.60f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = durationMs / 2, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "sweepGlow"
-    )
+    LaunchedEffect(deepLinkUri) {
+        val uri = deepLinkUri ?: return@LaunchedEffect
+        coverStep = 2
+        val verifiedParam = uri.getQueryParameter("verified") == "true"
+        val tokenParam = uri.getQueryParameter("token").orEmpty()
+        val errorParam = uri.getQueryParameter("error").orEmpty()
+        val handleParam = uri.getQueryParameter("username").orEmpty()
+        onConsumeDeepLink()
 
-    Canvas(modifier = modifier.size(ringSize)) {
-        val stroke = Stroke(width = strokeWidth.toPx(), cap = StrokeCap.Round)
-        val arcSize = Size(size.width, size.height)
-        val topLeft = Offset.Zero
+        if (!verifiedParam || tokenParam.isBlank()) {
+            officialVerified = false
+            verifiedUsername = ""
+            isVerifying = false
+            oauthError = when (errorParam) {
+                "DISCORD_NOT_VERIFIED" -> if (lang == AppLang.ES) {
+                    "La cuenta $handleParam no está verificada en la app oficial de Discord."
+                } else {
+                    "Account $handleParam is not verified in the official Discord app."
+                }
+                "USERNAME_MISMATCH" -> if (lang == AppLang.ES) {
+                    "La cuenta verificada ($handleParam) no coincide con el usuario ingresado."
+                } else {
+                    "Verified account ($handleParam) does not match entered username."
+                }
+                else -> if (lang == AppLang.ES) {
+                    "No se pudo completar la verificación oficial en Discord."
+                } else {
+                    "Could not complete official Discord verification."
+                }
+            }
+            return@LaunchedEffect
+        }
 
-        // Background track --- subtle ring outline
-        drawArc(
-            color = sweepColor.copy(alpha = 0.10f),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = stroke
-        )
-
-        // Sweep arc --- the animated circular loading indicator (120 arc)
-        drawArc(
-            brush = Brush.sweepGradient(
-                colors = listOf(
-                    sweepColor.copy(alpha = 0f),
-                    sweepColor.copy(alpha = glowAlpha),
-                    sweepColor
+        isVerifying = true
+        val verifiedResult = withContext(Dispatchers.IO) {
+            try {
+                val conn = (URL("$GRID_AUTH_BASE_URL/api/auth/discord/verify-session").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    setRequestProperty("Authorization", "Bearer $tokenParam")
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                if (conn.responseCode != 200) return@withContext null
+                val body = conn.inputStream.bufferedReader().readText()
+                val json = JSONObject(body)
+                if (!json.optBoolean("valid", false)) return@withContext null
+                val userObj = json.optJSONObject("user") ?: return@withContext null
+                if (!userObj.optBoolean("verified", false)) return@withContext null
+                Triple(
+                    userObj.optString("username", ""),
+                    userObj.optString("email", ""),
+                    userObj.optString("id", "")
                 )
-            ),
-            startAngle = rotationAngle,
-            sweepAngle = 120f,
-            useCenter = false,
-            topLeft = topLeft,
-            size = arcSize,
-            style = stroke
+            } catch (_: Exception) {
+                null
+            }
+        }
+        isVerifying = false
+        if (verifiedResult != null && verifiedResult.first.isNotBlank()) {
+            val normalized = if (verifiedResult.first.startsWith("@")) verifiedResult.first else "@${verifiedResult.first}"
+            discordUsername = normalized
+            if (verifiedResult.second.isNotBlank() && discordContact.isBlank()) {
+                discordContact = verifiedResult.second
+            }
+            verifiedUsername = normalized
+            verifiedDiscordId = verifiedResult.third
+            officialVerified = true
+            oauthError = ""
+        } else {
+            officialVerified = false
+            oauthError = if (lang == AppLang.ES) {
+                "No se pudo confirmar la verificación oficial con Discord."
+            } else {
+                "Could not confirm official Discord verification."
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(NeonColors.OriginBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Compact Top Header (Cover switcher only — avoids duplicating centered Grid logo and stays full English)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(NeonColors.Surface)
+                    .border(1.dp, NeonColors.BorderAlt, RoundedCornerShape(8.dp))
+                    .padding(2.dp)
+            ) {
+                CoverTab(
+                    label = "Cover 1",
+                    selected = coverStep == 1,
+                    onClick = { coverStep = 1 }
+                )
+                CoverTab(
+                    label = "Cover 2",
+                    selected = coverStep == 2,
+                    onClick = { coverStep = 2 }
+                )
+            }
+        }
+
+        // Non-scrolling Cover Content
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            if (coverStep == 1) {
+                CoverIntroContent(
+                    lang = lang,
+                    onSignIn = { coverStep = 2 }
+                )
+            } else {
+                CoverDiscordAuthContent(
+                    lang = lang,
+                    discordUsername = discordUsername,
+                    discordContact = discordContact,
+                    verifiedUsername = verifiedUsername,
+                    officialVerified = officialVerified,
+                    isVerifying = isVerifying,
+                    oauthError = oauthError,
+                    onUsernameChange = { next ->
+                        discordUsername = next
+                        val cleanNext = next.trim().trimStart('@').lowercase()
+                        val cleanVerified = verifiedUsername.trim().trimStart('@').lowercase()
+                        if (officialVerified && cleanNext != cleanVerified) {
+                            officialVerified = false
+                        }
+                    },
+                    onContactChange = { next ->
+                        discordContact = next
+                        if (officialVerified) {
+                            officialVerified = false
+                        }
+                    },
+                    onVerifyOfficial = {
+                        oauthError = ""
+                        isVerifying = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                try {
+                                    val encodedUser = URLEncoder.encode(discordUsername.trim(), "UTF-8")
+                                    val encodedContact = URLEncoder.encode(discordContact.trim(), "UTF-8")
+                                    val endpoint = "$GRID_AUTH_BASE_URL/api/auth/discord/url?platform=android&expectedUsername=$encodedUser&expectedContact=$encodedContact"
+                                    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                                        requestMethod = "GET"
+                                        connectTimeout = 8000
+                                        readTimeout = 8000
+                                    }
+                                    val code = conn.responseCode
+                                    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                                    val body = stream?.bufferedReader()?.readText().orEmpty()
+                                    val json = JSONObject(body.ifBlank { "{}" })
+                                    if (code == 200) {
+                                        Pair(json.optString("url", ""), "")
+                                    } else {
+                                        Pair("", json.optString("message", ""))
+                                    }
+                                } catch (_: Exception) {
+                                    Pair("", "")
+                                }
+                            }
+                            isVerifying = false
+                            val authUrl = result.first
+                            if (authUrl.isNotBlank()) {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(authUrl))
+                                context.startActivity(intent)
+                            } else {
+                                oauthError = result.second.ifBlank {
+                                    if (lang == AppLang.ES) {
+                                        "Configura DISCORD_CLIENT_ID y DISCORD_CLIENT_SECRET para verificar cuentas en Discord oficial."
+                                    } else {
+                                        "Configure DISCORD_CLIENT_ID and DISCORD_CLIENT_SECRET to verify official Discord accounts."
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onBack = { coverStep = 1 },
+                    onSubmit = {
+                        val cleanTyped = discordUsername.trim().trimStart('@').lowercase()
+                        val cleanVerified = verifiedUsername.trim().trimStart('@').lowercase()
+                        if (officialVerified && cleanTyped.length >= 2 && cleanTyped == cleanVerified) {
+                            val normalized = if (discordUsername.trim().startsWith("@")) {
+                                discordUsername.trim()
+                            } else {
+                                "@${discordUsername.trim()}"
+                            }
+                            onComplete(normalized, discordContact.trim(), true, verifiedDiscordId)
+                        }
+                    }
+                )
+            }
+        }
+
+        Text(
+            text = "Create, Organize, Move Forward. · v2.0",
+            color = NeonColors.TextDim,
+            fontSize = 11.sp,
+            textAlign = TextAlign.Center
         )
     }
 }
 
-/**
- * Grid Origin animated loading screen --- the app's official branded entry point.
- * Grid Origin is the bot/server creation engine.
- *
- * Background: Official Charcoal (#313338) via AppColors.Background.
- * Logo: Blocky "G" in Blurple (#5865F2) rounded square (96dp, 20dp corners).
- * Animation: Continuous smooth circular sweep ring via InfiniteTransition.
- * Text: "Grid Origin" (bold, white) + "Create, Organize, Move Forward." (light gray).
- *
- * @param onLoadingComplete Called when the entrance animation finishes and the
- *   screen is ready to hand off to the next destination.
- */
 @Composable
-fun OriginLoadingScreen(
-    onLoadingComplete: () -> Unit = {}
-) {
-    // -- Entrance animation state --
-    val logoScale = remember { Animatable(0.7f) }
-    val titleAlpha = remember { Animatable(0f) }
-    val sloganAlpha = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        // Stage 1: Logo scales in
-        logoScale.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing)
+private fun CoverTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        color = if (selected) NeonColors.OriginBlue else Color.Transparent,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = if (selected) Color.White else NeonColors.TextMuted,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
         )
-        // Stage 2: Title fades in
-        titleAlpha.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing)
-        )
-        // Stage 3: Slogan fades in
-        sloganAlpha.animateTo(
-            targetValue = 1f,
-            animationSpec = tween(durationMillis = 400, easing = FastOutSlowInEasing)
-        )
-        // Hold for a moment before completing
-        delay(900L)
-        onLoadingComplete()
     }
+}
 
-    // -- Official Charcoal (#313338) background --
-    Box(
+@Composable
+private fun CoverIntroContent(
+    lang: AppLang,
+    onSignIn: () -> Unit
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "sweepRing")
+    val angle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Restart),
+        label = "ringAngle"
+    )
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background), // #313338 --- Official Charcoal
-        contentAlignment = Alignment.Center
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.scale(logoScale.value)
-        ) {
-            // -- Blocky "G" Logo + Continuous Sweep Ring --
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
+                modifier = Modifier.size(110.dp),
                 contentAlignment = Alignment.Center
             ) {
-                // Continuous smooth circular sweep ring surrounding the logo
-                SweepLoadingRing(
-                    ringSize = 140.dp,
-                    strokeWidth = 3.dp,
-                    sweepColor = AppColors.Primary // Blurple #5865F2
-                )
-
-                // Blocky "G" logo --- Blurple (#5865F2) rounded square
-                Box(
-                    modifier = Modifier
-                        .size(96.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(AppColors.Primary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "G",
-                        color = Color.White,
-                        fontSize = 48.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.SansSerif,
-                        textAlign = TextAlign.Center
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawCircle(
+                        color = NeonColors.OriginBlue.copy(alpha = 0.16f),
+                        style = Stroke(width = 3.dp.toPx())
+                    )
+                    drawArc(
+                        color = NeonColors.OriginBlue,
+                        startAngle = angle,
+                        sweepAngle = 110f,
+                        useCenter = false,
+                        style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
                     )
                 }
+                GridLogo(size = 66.dp)
             }
 
-            Spacer(Modifier.height(36.dp))
-
-            // -- "Grid Origin" title --- bold, white --
-            Text(
-                text = "Grid Origin",
-                color = AppColors.TextPrimary, // White
-                fontSize = 32.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.SansSerif,
-                letterSpacing = 1.sp,
-                modifier = Modifier.alpha(titleAlpha.value)
-            )
-
             Spacer(Modifier.height(10.dp))
-
-            // -- Slogan --- smaller, light gray --
             Text(
-                text = "Create, Organize, Move Forward.",
-                color = AppColors.TextSecondary, // Light gray #B5BAC1
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Normal,
-                fontFamily = FontFamily.SansSerif,
-                letterSpacing = 2.sp,
-                modifier = Modifier.alpha(sloganAlpha.value)
+                text = "Grid",
+                color = NeonColors.TextPrimary,
+                fontSize = 38.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = "AI EXECUTIVE ASSISTANT",
+                color = NeonColors.TextMuted,
+                fontSize = 10.sp,
+                letterSpacing = 2.sp
             )
         }
 
-        // -- Version stamp --
-        Text(
-            text = "v2.0",
-            color = AppColors.TextMuted.copy(alpha = 0.40f),
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Normal,
-            fontFamily = FontFamily.SansSerif,
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                text = buildAnnotatedString {
+                    if (lang == AppLang.ES) {
+                        append("Tu día.\nOrganizado.\n")
+                        withStyle(SpanStyle(color = NeonColors.OriginBlue)) {
+                            append("Inteligentemente.")
+                        }
+                    } else {
+                        append("Your day.\nOrganized.\n")
+                        withStyle(SpanStyle(color = NeonColors.OriginBlue)) {
+                            append("Intelligently.")
+                        }
+                    }
+                },
+                color = NeonColors.TextPrimary,
+                fontSize = 31.sp,
+                lineHeight = 36.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(NeonColors.BorderAlt))
+                Box(Modifier.width(20.dp).height(6.dp).clip(CircleShape).background(NeonColors.OriginBlue))
+                Box(Modifier.size(6.dp).clip(CircleShape).background(NeonColors.BorderAlt))
+            }
+        }
+
+        // Only Sign In — enforces verified Discord registration
+        Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 28.dp)
-                .alpha(sloganAlpha.value)
-        )
+                .fillMaxWidth()
+                .widthIn(max = 340.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Button(
+                onClick = onSignIn,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(containerColor = NeonColors.OriginBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Text(
+                    if (lang == AppLang.ES) "Iniciar sesión" else "Sign In",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+            Text(
+                text = if (lang == AppLang.ES) {
+                    "Requiere cuenta verificada en la app oficial de Discord"
+                } else {
+                    "Requires an account verified in the official Discord app"
+                },
+                color = NeonColors.TextDim,
+                fontSize = 11.sp,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun CoverDiscordAuthContent(
+    lang: AppLang,
+    discordUsername: String,
+    discordContact: String,
+    verifiedUsername: String,
+    officialVerified: Boolean,
+    isVerifying: Boolean,
+    oauthError: String,
+    onUsernameChange: (String) -> Unit,
+    onContactChange: (String) -> Unit,
+    onVerifyOfficial: () -> Unit,
+    onBack: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    val cleanTyped = discordUsername.trim().trimStart('@').lowercase()
+    val cleanVerified = verifiedUsername.trim().trimStart('@').lowercase()
+    val cleanContact = discordContact.trim()
+    val isContactValid = android.util.Patterns.EMAIL_ADDRESS.matcher(cleanContact).matches() ||
+        Regex("^\\d{17,20}$").matches(cleanContact)
+    val isFormReadyForVerify = cleanTyped.length >= 2 && !cleanTyped.contains(' ') && isContactValid
+    val canContinue = officialVerified && isFormReadyForVerify && cleanTyped == cleanVerified
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(vertical = 2.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceEvenly
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            GridLogo(size = 48.dp, withSparkle = true)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "Grid",
+                color = NeonColors.TextPrimary,
+                fontSize = 26.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.5).sp
+            )
+            Text(
+                text = "Discord Bot Maker",
+                color = NeonColors.TextMuted,
+                fontSize = 12.sp
+            )
+        }
+
+        // Official verification requirement banner
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = NeonColors.Surface.copy(alpha = 0.75f),
+            border = BorderStroke(1.dp, NeonColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = NeonColors.NeonCyan, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (lang == AppLang.ES) "Acceso exclusivo para cuentas verificadas en Discord oficial."
+                    else "Access requires a verified account in the official Discord app.",
+                    color = NeonColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+            }
+        }
+
+        // Discord Account Registration + Verification Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NeonColors.Surface,
+            border = BorderStroke(1.dp, NeonColors.BorderAlt),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        if (lang == AppLang.ES) "CUENTA DE DISCORD VERIFICADA" else "VERIFIED DISCORD ACCOUNT",
+                        color = NeonColors.NeonCyan,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                    if (officialVerified) {
+                        Text(
+                            if (lang == AppLang.ES) "Verificada ✓" else "Verified ✓",
+                            color = NeonColors.OnlineGreen,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = discordUsername,
+                    onValueChange = onUsernameChange,
+                    leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = NeonColors.OriginBlue, modifier = Modifier.size(18.dp)) },
+                    label = { Text("Discord account (@username) *", fontSize = 12.sp) },
+                    placeholder = { Text("@discord_user", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = discordContact,
+                    onValueChange = onContactChange,
+                    leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = NeonColors.OriginBlue, modifier = Modifier.size(18.dp)) },
+                    label = { Text("Email or Discord ID *", fontSize = 12.sp) },
+                    placeholder = { Text("name@email.com or 123456789012345678", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedButton(
+                    onClick = onVerifyOfficial,
+                    enabled = !isVerifying && isFormReadyForVerify,
+                    border = BorderStroke(
+                        1.dp,
+                        if (officialVerified) NeonColors.OnlineGreen.copy(alpha = 0.5f) else NeonColors.OriginBlue.copy(alpha = 0.7f)
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth().height(40.dp)
+                ) {
+                    Icon(
+                        if (officialVerified) Icons.Default.CheckCircle else Icons.Default.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (officialVerified) NeonColors.OnlineGreen else NeonColors.OriginBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = when {
+                            officialVerified -> if (lang == AppLang.ES) "Verificada en Discord oficial ($verifiedUsername)" else "Verified in official Discord ($verifiedUsername)"
+                            isVerifying -> if (lang == AppLang.ES) "Abriendo Discord oficial…" else "Opening official Discord…"
+                            else -> if (lang == AppLang.ES) "Verificar en la app oficial de Discord" else "Verify in official Discord app"
+                        },
+                        fontSize = 12.sp,
+                        color = if (officialVerified) NeonColors.OnlineGreen else NeonColors.TextPrimary
+                    )
+                }
+                if (oauthError.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.ErrorOutline, contentDescription = null, tint = NeonColors.NeonRed, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(oauthError, color = NeonColors.NeonRed, fontSize = 11.sp, lineHeight = 14.sp)
+                    }
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Button(
+                onClick = onSubmit,
+                enabled = canContinue,
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = NeonColors.OriginBlue),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(46.dp)
+            ) {
+                Text(
+                    if (lang == AppLang.ES) "Continuar con Discord" else "Continue with Discord",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextButton(
+                    onClick = onBack,
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                    modifier = Modifier.height(26.dp)
+                ) {
+                    Text(
+                        if (lang == AppLang.ES) "← Volver" else "← Back",
+                        color = NeonColors.TextMuted,
+                        fontSize = 11.sp
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = NeonColors.TextDim, modifier = Modifier.size(12.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (lang == AppLang.ES) "Verificación oficial obligatoria" else "Official verification required",
+                        color = NeonColors.TextDim,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+        }
     }
 }

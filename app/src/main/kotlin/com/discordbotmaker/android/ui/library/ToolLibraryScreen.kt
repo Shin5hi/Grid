@@ -1,18 +1,20 @@
-﻿package com.discordbotmaker.android.ui.library
+package com.discordbotmaker.android.ui.library
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Radio
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -20,437 +22,272 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.discordbotmaker.android.ui.theme.AppColors
+import com.discordbotmaker.android.model.AppLang
+import com.discordbotmaker.android.model.ChannelPermission
+import com.discordbotmaker.android.model.TreeCategory
+import com.discordbotmaker.android.ui.components.GridLogo
+import com.discordbotmaker.android.ui.theme.NeonColors
 
-// â”€â”€â”€ Tool Library â€” High-Density Server Tree View â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-//
-// Discord-style collapsible tree: uppercase category headers with branch lines
-// (drawn on a Canvas), kebab-case channel rows, a compact 30dp row height, and
-// a featured "Orion Assistant" banner. No Monospace anywhere; it uses SansSerif.
-//
-// â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-enum class ChannelType { TEXT, VOICE, ANNOUNCEMENT, STAGE }
-
-data class TreeChannel(val id: String, val name: String, val type: ChannelType, val isPro: Boolean = false, val label: String = "", val count: Int = 0, val icon: String = "")
-
-data class TreeCategory(val id: String, val name: String, val accentColor: Color, val channels: List<TreeChannel> = emptyList(), val initiallyExpanded: Boolean = false, val count: Int = 0)
-
-private val sansSerif = FontFamily.SansSerif
-
-private fun iconForType(type: ChannelType): String = when (type) {
-    ChannelType.TEXT -> "#"
-    ChannelType.VOICE -> "ðŸ”Š"
-    ChannelType.ANNOUNCEMENT -> "ðŸ“¢"
-    ChannelType.STAGE -> "ðŸ“¡"
-}
-
-private val categories = listOf(
-    TreeCategory(
-        id = "inbox",
-        name = "00. INBOX & CAPTURE",
-        accentColor = AppColors.Primary,
-        initiallyExpanded = true,
-        count = 12,
-        channels = listOf(
-            TreeChannel("token-connect", "token-connect", ChannelType.TEXT, label = "Quick Capture", icon = "Q"),
-            TreeChannel("grid-origin", "grid-origin", ChannelType.VOICE, label = "Inbox Zero", icon = "Z")
-        )
-    ),
-    TreeCategory(
-        id = "organize",
-        name = "01. ORGANIZE",
-        accentColor = AppColors.SecondaryBlue,
-        count = 24,
-        channels = listOf(
-            TreeChannel("notes-hub", "notes-hub", ChannelType.TEXT, label = "Knowledge Management", count = 8, icon = "K"),
-            TreeChannel("obsidian", "obsidian", ChannelType.TEXT, label = "Obsidian", icon = "O"),
-            TreeChannel("notion", "notion", ChannelType.TEXT, label = "Notion", icon = "N"),
-            TreeChannel("logseq", "logseq", ChannelType.TEXT, label = "Logseq", icon = "L"),
-            TreeChannel("roam", "roam", ChannelType.TEXT, label = "Roam Research", icon = "R"),
-            TreeChannel("anytype", "anytype", ChannelType.TEXT, label = "Anytype", icon = "A"),
-            TreeChannel("auto-mod", "auto-mod", ChannelType.TEXT, label = "Task Management", count = 7, icon = "T"),
-            TreeChannel("auto-ban", "auto-ban", ChannelType.TEXT, isPro = true, label = "File Management", count = 9, icon = "F")
-        )
-    ),
-    TreeCategory(
-        id = "create",
-        name = "02. CREATE",
-        accentColor = AppColors.AccentRocket,
-        count = 32,
-        channels = listOf(
-            TreeChannel("chat-ai", "chat-ai", ChannelType.TEXT, label = "Content Creation", count = 12, icon = "C"),
-            TreeChannel("summaries", "summaries", ChannelType.ANNOUNCEMENT, isPro = true, label = "Design & Visuals", count = 10, icon = "D"),
-            TreeChannel("writing", "writing", ChannelType.TEXT, label = "Writing", count = 6, icon = "W"),
-            TreeChannel("audio-notes", "audio-notes", ChannelType.VOICE, label = "Audio & Music", count = 4, icon = "M")
-        )
-    ),
-    TreeCategory(
-        id = "automate",
-        name = "03. AUTOMATE",
-        accentColor = AppColors.AccentBrain,
-        count = 18,
-        channels = listOf(
-            TreeChannel("orion-assistant", "orion-assistant", ChannelType.STAGE, isPro = true, label = "Automation Tools", count = 7, icon = "A"),
-            TreeChannel("music-player", "music-player", ChannelType.VOICE, label = "Integrations", count = 6, icon = "I"),
-            TreeChannel("scripts", "scripts", ChannelType.TEXT, label = "Scripting", count = 5, icon = "S")
-        )
-    ),
-    TreeCategory(
-        id = "develop",
-        name = "04. DEVELOP",
-        accentColor = AppColors.AccentChart,
-        count = 26,
-        channels = listOf(
-            TreeChannel("stats-dashboard", "stats-dashboard", ChannelType.TEXT, isPro = true, label = "Code Editors", count = 8, icon = "E"),
-            TreeChannel("playlists", "playlists", ChannelType.VOICE, label = "Frameworks", count = 7, icon = "F"),
-            TreeChannel("devtools", "devtools", ChannelType.TEXT, label = "Dev Tools", count = 11, icon = "T")
-        )
-    ),
-    TreeCategory(
-        id = "archive",
-        name = "99. ARCHIVE",
-        accentColor = AppColors.TextMuted,
-        count = 4,
-        channels = listOf(
-            TreeChannel("settings", "settings", ChannelType.TEXT, label = "Archive", icon = "A")
-        )
-    )
-)
-
-/**
- * Displays the searchable, collapsible tool library.
- *
- * @param onToolSelected Called with the selected tool's display name.
- */
 @Composable
 fun ToolLibraryScreen(
-    onToolSelected: (String) -> Unit = {}
+    lang: AppLang,
+    categories: List<TreeCategory>,
+    onChannelSelected: (String) -> Unit,
+    onAddChannel: (categoryId: String, name: String, emoji: String, uppercase: Boolean, perm: ChannelPermission) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val expanded = remember { mutableStateMapOf<String, Boolean>() }
-    categories.forEach { cat ->
-        if (cat.id !in expanded.keys) expanded[cat.id] = cat.initiallyExpanded
+    var expanded by remember {
+        mutableStateOf(categories.associate { it.id to it.initiallyExpanded })
+    }
+    var showNewModal by remember { mutableStateOf(false) }
+
+    val filtered = remember(categories, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) categories
+        else categories.mapNotNull { cat ->
+            val matched = cat.channels.filter {
+                it.name.lowercase().contains(q) || it.label.lowercase().contains(q)
+            }
+            when {
+                cat.name.lowercase().contains(q) -> cat.copy(channels = matched.ifEmpty { cat.channels })
+                matched.isNotEmpty() -> cat.copy(channels = matched)
+                else -> null
+            }
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        TreeHeader()
-
-        SearchBar(query = query, onQueryChange = { query = it })
-
-        Spacer(Modifier.height(8.dp))
-
-        FeaturedOrionBanner(onClick = { onToolSelected("Orion Assistant") })
-
-        Spacer(Modifier.height(8.dp))
-
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 16.dp)
-        ) {
-            val filtered = filterCategories(categories, query)
-            filtered.forEach { category ->
-                TreeCategorySection(
-                    category = category,
-                    isExpanded = expanded[category.id] ?: false,
-                    onToggle = { expanded[category.id] = !(expanded[category.id] ?: false) },
-                    onChannelClick = onToolSelected
-                )
-            }
-        }
-    }
-}
-
-private fun filterCategories(
-    all: List<TreeCategory>,
-    query: String
-): List<TreeCategory> {
-    if (query.isBlank()) return all
-    return all.mapNotNull { category ->
-        val matched = category.channels.filter { it.name.contains(query, ignoreCase = true) }
-        if (category.name.contains(query, ignoreCase = true) || matched.isNotEmpty()) {
-            category.copy(channels = matched.ifEmpty { category.channels })
-        } else {
-            null
-        }
-    }
-}
-
-// â”€â”€â”€ Header with Grid brand mark â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-@Composable
-private fun TreeHeader() {
-    Surface(color = AppColors.Surface, tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(30.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(AppColors.Primary),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "G",
-                    color = Color.White,
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = sansSerif
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text(
-                    text = "Grid",
-                    color = AppColors.TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = sansSerif
-                )
-                Text(
-                    text = "Server Tree View",
-                    color = AppColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontFamily = sansSerif
-                )
-            }
-        }
-    }
-}
-
-// â”€â”€â”€ Search bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-@Composable
-private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(AppColors.InputBackground)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-    ) {
-        if (query.isEmpty()) {
-            Text(
-                text = "Search tools",
-                color = AppColors.TextMuted,
-                fontSize = 14.sp,
-                fontFamily = sansSerif
-            )
-        }
-        BasicTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            singleLine = true,
-            textStyle = TextStyle(
-                color = AppColors.TextPrimary,
-                fontSize = 14.sp,
-                fontFamily = sansSerif
-            ),
-            cursorBrush = SolidColor(AppColors.Primary),
+        // Header
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NeonColors.Surface,
+            border = BorderStroke(1.dp, NeonColors.Border),
             modifier = Modifier.fillMaxWidth()
-        )
-    }
-}
-
-// Featured Orion Assistant compact banner
-
-@Composable
-private fun FeaturedOrionBanner(onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(AppColors.SurfaceVariant)
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(text = "ðŸ“¡", fontSize = 16.sp)
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = "Orion Assistant",
-            color = AppColors.TextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.SemiBold,
-            fontFamily = sansSerif,
-            modifier = Modifier.weight(1f)
-        )
-        Surface(color = AppColors.Primary, shape = RoundedCornerShape(4.dp)) {
-            Text(
-                text = "NEW",
-                color = Color.White,
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = sansSerif,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        Text(text = "\u203A", color = AppColors.TextMuted, fontSize = 16.sp)
-    }
-}
-
-// --- Category section with collapsible channels ---
-
-@Composable
-private fun TreeCategorySection(
-    category: TreeCategory,
-    isExpanded: Boolean,
-    onToggle: () -> Unit,
-    onChannelClick: (String) -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(38.dp)
-                .clickable { onToggle() }
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(category.accentColor)
-            )
-            Spacer(Modifier.width(8.dp))
-            CountChip(count = category.count)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = category.name,
-                color = AppColors.TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.5.sp,
-                fontFamily = sansSerif,
-                modifier = Modifier.weight(1f)
-            )
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (isExpanded) 90f else 0f,
-                label = "chevronRotation"
-            )
-            Text(
-                text = "â€º",
-                color = AppColors.TextMuted,
-                fontSize = 16.sp,
-                fontFamily = sansSerif,
-                modifier = Modifier.rotate(chevronRotation)
-            )
-        }
-
-        AnimatedVisibility(visible = isExpanded, enter = expandVertically()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                category.channels.forEachIndexed { index, channel ->
-                    val isLast = index == category.channels.lastIndex
-                    ChannelRow(
-                        channel = channel,
-                        isLast = isLast,
-                        onClick = { onChannelClick(channel.id) }
-                    )
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GridLogo(size = 28.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column {
+                        Text("The Tree", color = NeonColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text("Server Tree View", color = NeonColors.TextDim, fontSize = 11.sp)
+                    }
+                }
+                Button(
+                    onClick = { showNewModal = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonColors.BrandViolet),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (lang == AppLang.ES) "Nuevo canal" else "New Channel", fontSize = 12.sp)
                 }
             }
         }
-    }
-}
 
-// â”€â”€â”€ Channel row with a Canvas-drawn branch line â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
-@Composable
-private fun ChannelRow(
-    channel: TreeChannel,
-    isLast: Boolean,
-    onClick: () -> Unit
-) {
-    val branchColor = AppColors.Divider
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(30.dp)
-            .clickable { onClick() },
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Canvas(
-            modifier = Modifier
-                .width(28.dp)
-                .fillMaxHeight()
-        ) {
-            val stroke = 1.dp.toPx()
-            val x = 8.dp.toPx()
-            // Vertical line: full height, or half when it's the last channel
-            val verticalEnd = if (isLast) size.height / 2f else size.height
-            drawLine(
-                color = branchColor,
-                start = Offset(x, 0f),
-                end = Offset(x, verticalEnd),
-                strokeWidth = stroke
-            )
-            // Horizontal branch line connecting to the row label
-            drawLine(
-                color = branchColor,
-                start = Offset(x, size.height / 2f),
-                end = Offset(x + 12.dp.toPx(), size.height / 2f),
-                strokeWidth = stroke
-            )
-        }
-
-        CountChip(count = channel.count)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = channel.icon.ifEmpty { iconForType(channel.type) },
-            color = AppColors.TextMuted,
-            fontSize = 13.sp,
-            fontFamily = sansSerif
-        )
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = channel.label.ifEmpty { channel.name },
-            color = AppColors.TextSecondary,
-            fontSize = 14.sp,
-            fontFamily = sansSerif,
-            modifier = Modifier.weight(1f)
-        )
-        if (channel.isPro) {
-            Surface(
-                color = AppColors.AccentBrain.copy(alpha = 0.15f),
-                shape = RoundedCornerShape(4.dp)
-            ) {
+        // Search
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = NeonColors.TextDim) },
+            placeholder = {
                 Text(
-                    text = "PRO",
-                    color = AppColors.AccentBrain,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = sansSerif,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    if (lang == AppLang.ES) "Buscar herramientas o canales" else "Search tools",
+                    fontSize = 13.sp
                 )
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Orion Featured Banner
+        Surface(
+            onClick = { onChannelSelected("orion-assistant") },
+            shape = RoundedCornerShape(14.dp),
+            color = NeonColors.SurfaceElevated,
+            border = BorderStroke(1.dp, NeonColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Radio, contentDescription = null, tint = NeonColors.BrandVioletLight, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Orion Assistant", color = NeonColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Surface(color = NeonColors.BrandViolet, shape = RoundedCornerShape(4.dp)) {
+                    Text("NEW", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                }
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = NeonColors.TextDim)
             }
         }
-        Spacer(Modifier.width(12.dp))
-    }
-}
 
-@Composable
-private fun CountChip(count: Int) {
-    if (count <= 0) return
-    Surface(color = AppColors.SurfaceVariant, shape = RoundedCornerShape(6.dp)) {
-        Text(text = count.toString(), color = AppColors.TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Medium, fontFamily = sansSerif, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+        // Tree Categories
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NeonColors.Surface,
+            border = BorderStroke(1.dp, NeonColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                filtered.forEachIndexed { cIdx, category ->
+                    val isOpen = if (query.isNotBlank()) true else (expanded[category.id] == true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                expanded = expanded + (category.id to !isOpen)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(Color(category.accentHex))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Surface(color = NeonColors.SurfaceElevated, shape = RoundedCornerShape(6.dp)) {
+                            Text(
+                                category.count.toString(),
+                                color = NeonColors.TextMuted,
+                                fontSize = 11.sp,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            category.name,
+                            color = NeonColors.TextMuted,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = NeonColors.TextDim,
+                            modifier = Modifier.rotate(if (isOpen) 90f else 0f)
+                        )
+                    }
+
+                    if (isOpen) {
+                        category.channels.forEachIndexed { idx, ch ->
+                            val isLast = idx == category.channels.lastIndex
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(36.dp)
+                                    .clickable { onChannelSelected(ch.id) }
+                                    .padding(end = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Canvas(modifier = Modifier.width(34.dp).fillMaxHeight()) {
+                                    val x = 14.dp.toPx()
+                                    val midY = size.height / 2f
+                                    drawLine(NeonColors.Border, Offset(x, 0f), Offset(x, if (isLast) midY else size.height), strokeWidth = 1.5.dp.toPx())
+                                    drawLine(NeonColors.Border, Offset(x, midY), Offset(size.width - 4.dp.toPx(), midY), strokeWidth = 1.5.dp.toPx())
+                                }
+                                Text(ch.icon, color = NeonColors.TextDim, fontSize = 12.sp, modifier = Modifier.width(20.dp))
+                                Text(ch.label.ifEmpty { ch.name }, color = NeonColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                if (ch.count > 0) {
+                                    Text(ch.count.toString(), color = NeonColors.TextDim, fontSize = 11.sp)
+                                }
+                                if (ch.isPro) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Surface(color = NeonColors.NeonPink.copy(alpha = 0.16f), shape = RoundedCornerShape(4.dp)) {
+                                        Text("PRO", color = NeonColors.NeonPink, fontSize = 9.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (cIdx < filtered.lastIndex) {
+                        HorizontalDivider(color = NeonColors.Border)
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(72.dp))
+    }
+
+    if (showNewModal) {
+        var targetCat by remember { mutableStateOf(categories.getOrNull(1)?.id ?: "inbox") }
+        var name by remember { mutableStateOf("") }
+        var emoji by remember { mutableStateOf("") }
+        var uppercase by remember { mutableStateOf(false) }
+        var permission by remember { mutableStateOf(ChannelPermission.PUBLIC) }
+
+        AlertDialog(
+            onDismissRequest = { showNewModal = false },
+            containerColor = NeonColors.Surface,
+            title = { Text(if (lang == AppLang.ES) "Nuevo canal" else "New Channel", color = NeonColors.TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text(if (lang == AppLang.ES) "Nombre" else "Name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = emoji,
+                        onValueChange = { emoji = it.take(4) },
+                        label = { Text("Emoji (opcional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = uppercase, onCheckedChange = { uppercase = it })
+                        Text(if (lang == AppLang.ES) "MAYÚSCULAS" else "UPPERCASE", color = NeonColors.TextSecondary, fontSize = 12.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChannelPermission.entries.forEach { perm ->
+                            FilterChip(
+                                selected = permission == perm,
+                                onClick = { permission = perm },
+                                label = { Text(perm.id, fontSize = 10.sp) }
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (name.isNotBlank()) {
+                            onAddChannel(targetCat, name, emoji, uppercase, permission)
+                            expanded = expanded + (targetCat to true)
+                            showNewModal = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = NeonColors.BrandViolet)
+                ) {
+                    Text(if (lang == AppLang.ES) "Crear" else "Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewModal = false }) {
+                    Text(if (lang == AppLang.ES) "Cancelar" else "Cancel")
+                }
+            }
+        )
     }
 }

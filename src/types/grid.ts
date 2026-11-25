@@ -12,6 +12,35 @@ export type AppRoute =
   | 'stats_dashboard'
   | 'music_player';
 
+export type Language = 'es' | 'en';
+
+export type BotSpecialization =
+  | 'moderation'
+  | 'music'
+  | 'community'
+  | 'all_in_one';
+
+export interface BotProfile {
+  id: string;
+  botName: string;
+  applicationId: string;
+  specialization: BotSpecialization;
+  messageContentIntent: boolean;
+  isOnline: boolean;
+  serverCount: number;
+  memberCount: number;
+  uptimeFormatted: string;
+  ping: number;
+  createdAt: number;
+}
+
+export interface DiscordAccount {
+  username: string;
+  contact: string;
+  verified?: boolean;
+  discordId?: string;
+}
+
 export interface BotStatus {
   isOnline: boolean;
   botName: string;
@@ -22,6 +51,12 @@ export interface BotStatus {
   isLoggedIn: boolean;
   avatarUrl: string;
   username: string;
+  discordUsername?: string;
+  discordContact?: string;
+  discordVerified?: boolean;
+  specialization?: BotSpecialization;
+  applicationId?: string;
+  messageContentIntent?: boolean;
 }
 
 export type DeployStep = 'CONNECT' | 'CONFIG' | 'DEPLOY';
@@ -59,6 +94,7 @@ export interface LogEntry {
 }
 
 export type ChannelType = 'TEXT' | 'VOICE' | 'ANNOUNCEMENT' | 'STAGE';
+export type ChannelPermission = 'public' | 'members' | 'mods' | 'admin';
 
 export interface TreeChannel {
   id: string;
@@ -68,6 +104,8 @@ export interface TreeChannel {
   label: string;
   count?: number;
   icon: string;
+  permission?: ChannelPermission;
+  isCustom?: boolean;
 }
 
 export interface TreeCategory {
@@ -116,4 +154,19 @@ export interface ChatMessage {
   role: MessageRole;
   content: string;
   timestamp: number;
+}
+
+export interface NoteItem {
+  id: string;
+  title: string;
+  content: string;
+  updatedAt: number;
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  detail: string;
+  timestamp: string;
+  read: boolean;
 }

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "discord-bot-maker-android"
+rootProject.name = "Grid"
 include(":app")

@@ -1,813 +1,438 @@
-﻿package com.discordbotmaker.android.ui.launch
+package com.discordbotmaker.android.ui.launch
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.discordbotmaker.android.ui.theme.AppColors
+import com.discordbotmaker.android.model.*
+import com.discordbotmaker.android.state.isTokenFormatValid
 import com.discordbotmaker.android.ui.theme.NeonColors
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-// â”€â”€â”€ Deployment Steps â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-enum class DeployStep(val label: String, val icon: String, val index: Int) {
-    CONNECT("Connect", "ðŸ”—", 0),
-    CONFIG("Config", "âš™", 1),
-    DEPLOY("Deploy", "ðŸš€", 2)
-}
-
-// â”€â”€â”€ Token Validation â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-/**
- * Discord bot tokens follow the format: Base64(bot_id).timestamp.HMAC
- * Typically three dot-separated segments, each segment being alphanumeric + special chars.
- * Lengths: ~24.6.27+ characters in each segment. Total ~59+ chars.
- */
-private val DISCORD_TOKEN_REGEX = Regex(
-    "^[A-Za-z0-9_-]{24,}\\.[A-Za-z0-9_-]{4,9}\\.[A-Za-z0-9_-]{25,}$"
-)
-
-/**
- * Checks whether [token] matches the expected three-part Discord token shape.
- *
- * This validates syntax only; it does not authenticate the token with Discord.
- *
- * @param token Candidate bot token. Leading and trailing whitespace is ignored.
- * @return `true` when all three token segments match the expected pattern.
- */
-fun isTokenFormatValid(token: String): Boolean =
-    DISCORD_TOKEN_REGEX.matches(token.trim())
-
-// â”€â”€â”€ Bot Creation Screen â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-/**
- * Displays the bot launch wizard and delegates submission to [onDeploy].
- *
- * The default callback is a no-op, so embedding this screen alone does not
- * deploy a bot.
- *
- * @param onDeploy Called with the entered token and bot name on submission.
- */
 @Composable
 fun BotCreationScreen(
-    onDeploy: (token: String, botName: String) -> Unit = { _, _ -> }
+    lang: AppLang,
+    bots: List<BotProfile>,
+    activeBotId: String?,
+    onDeploy: (token: String, botName: String, applicationId: String, spec: BotSpecialization, intent: Boolean) -> Unit,
+    onSelectBot: (String) -> Unit,
+    onDeleteBot: (String) -> Unit,
+    onOpenDashboard: () -> Unit
 ) {
-    var token by remember { mutableStateOf("") }
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+
+    var step by remember { mutableStateOf(DeployStep.CONNECT) }
     var botName by remember { mutableStateOf("") }
-    var isTokenValid by remember { mutableStateOf(false) }
+    var applicationId by remember { mutableStateOf("") }
+    var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
-    var currentStep by remember { mutableStateOf(DeployStep.CONNECT) }
+    var specialization by remember { mutableStateOf(BotSpecialization.MODERATION) }
+    var messageContentIntent by remember { mutableStateOf(false) }
     var isDeploying by remember { mutableStateOf(false) }
     var deployComplete by remember { mutableStateOf(false) }
+    var copiedInvite by remember { mutableStateOf(false) }
 
-    // Validate token format reactively
-    LaunchedEffect(token) {
-        isTokenValid = isTokenFormatValid(token)
+    val tokenValid = remember(token) { isTokenFormatValid(token) }
+    val appIdValid = remember(applicationId) { Regex("^\\d{17,20}$").matches(applicationId.trim()) }
+    val oauthUrl = remember(applicationId, appIdValid, specialization) {
+        if (!appIdValid) "" else {
+            val perm = when (specialization) {
+                BotSpecialization.MODERATION -> 8L
+                BotSpecialization.MUSIC -> 36700160L
+                else -> 274877975552L
+            }
+            "https://discord.com/oauth2/authorize?client_id=${applicationId.trim()}&scope=bot%20applications.commands&permissions=$perm"
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(AppColors.Background)
             .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // â”€â”€ Header â”â”â”â”â”â”â”â”â”â”
-        LaunchHeader()
-
-        Spacer(Modifier.height(20.dp))
-
-        // â”€â”€ Step Progress Indicator â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-        StepIndicator(currentStep = currentStep)
-
-        Spacer(Modifier.height(24.dp))
-
-        // â”€â”€ Step 1: Connect â€” Token Input â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-        AnimatedVisibility(
-            visible = currentStep == DeployStep.CONNECT,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NeonColors.SurfaceAlt,
+            border = BorderStroke(1.dp, NeonColors.BorderAlt),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            ConnectStepContent(
-                token = token,
-                onTokenChange = { token = it },
-                isTokenValid = isTokenValid,
-                showToken = showToken,
-                onToggleVisibility = { showToken = !showToken },
-                onValidateAndProceed = {
-                    if (isTokenValid) {
-                        currentStep = DeployStep.CONFIG
-                    }
-                }
-            )
-        }
-
-        // â”€â”€ Step 2: Config â€” Bot Name â”â”â”â”â”â”â”â”
-        AnimatedVisibility(
-            visible = currentStep == DeployStep.CONFIG,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            ConfigStepContent(
-                botName = botName,
-                onBotNameChange = { botName = it },
-                onBack = { currentStep = DeployStep.CONNECT },
-                onProceed = {
-                    if (botName.isNotBlank()) {
-                        currentStep = DeployStep.DEPLOY
-                    }
-                }
-            )
-        }
-
-        // â”€â”€ Step 3: Deploy â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-        AnimatedVisibility(
-            visible = currentStep == DeployStep.DEPLOY,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically()
-        ) {
-            DeployStepContent(
-                botName = botName,
-                isDeploying = isDeploying,
-                deployComplete = deployComplete,
-                onBack = { currentStep = DeployStep.CONFIG },
-                onDeploy = {
-                    isDeploying = true
-                    onDeploy(token, botName)
-                }
-            )
-        }
-
-        Spacer(Modifier.height(32.dp))
-    }
-}
-
-// â”€â”€â”€ Screen Header â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun LaunchHeader() {
-    Surface(
-        color = NeonColors.SurfaceCard,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-        ) {
-            Text(
-                text = "â–Œ BOT LAUNCH",
-                color = NeonColors.NeonCyan,
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                
-                letterSpacing = 2.sp
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = "Connect your Discord token, configure, and deploy.",
-                color = NeonColors.TextSecondary,
-                fontSize = 12.sp,
-                
-            )
-        }
-    }
-}
-
-// â”€â”€â”€ Step Progress Indicator (Connect â†’ Config â†’ Deploy) â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun StepIndicator(currentStep: DeployStep) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DeployStep.entries.forEachIndexed { index, step ->
-            val isActive = step == currentStep
-            val isCompleted = step.index < currentStep.index
-
-            val dotColor = when {
-                isCompleted -> NeonColors.NeonGreen
-                isActive -> NeonColors.NeonCyan
-                else -> NeonColors.TextDim
-            }
-            val labelColor = when {
-                isCompleted -> NeonColors.NeonGreen
-                isActive -> NeonColors.NeonCyan
-                else -> NeonColors.TextDim
-            }
-
-            // Step circle + label
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.weight(1f)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .border(
-                            width = if (isActive) 2.dp else 1.dp,
-                            color = dotColor,
-                            shape = CircleShape
-                        )
-                        .background(
-                            if (isCompleted) dotColor.copy(alpha = 0.2f)
-                            else if (isActive) dotColor.copy(alpha = 0.1f)
-                            else Color.Transparent
-                        ),
-                    contentAlignment = Alignment.Center
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    if (lang == AppLang.ES) "NUEVO BOT · LANZAMIENTO" else "BOT LAUNCH",
+                    color = NeonColors.NeonCyan,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (lang == AppLang.ES) "Conecta tu token de Discord, configura su especialización y despliega."
+                    else "Connect your Discord token, configure specialization, and deploy.",
+                    color = NeonColors.TextSecondary,
+                    fontSize = 12.sp
+                )
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.com/developers/applications")))
+                        }
+                    },
+                    border = BorderStroke(1.dp, NeonColors.BorderAlt)
                 ) {
                     Text(
-                        text = if (isCompleted) "âœ“" else step.icon,
-                        fontSize = if (isCompleted) 16.sp else 14.sp,
-                        color = dotColor
+                        if (lang == AppLang.ES) "Abrir Developer Portal" else "Open Developer Portal",
+                        color = NeonColors.NeonCyan,
+                        fontSize = 12.sp
                     )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = step.label.uppercase(),
-                    color = labelColor,
-                    fontSize = 10.sp,
-                    
-                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
-                    letterSpacing = 1.sp
-                )
-            }
-
-            // Connector line between steps (except after last)
-            if (index < DeployStep.entries.lastIndex) {
-                Box(
-                    modifier = Modifier
-                        .height(2.dp)
-                        .weight(0.6f)
-                        .background(
-                            if (isCompleted) NeonColors.NeonGreen.copy(alpha = 0.5f)
-                            else NeonColors.SurfaceBorder
-                        )
-                )
-            }
-        }
-    }
-}
-
-// â”€â”€â”€ Step 1: Connect â€” Token Input â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun ConnectStepContent(
-    token: String,
-    onTokenChange: (String) -> Unit,
-    isTokenValid: Boolean,
-    showToken: Boolean,
-    onToggleVisibility: () -> Unit,
-    onValidateAndProceed: () -> Unit
-) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-        // Section label
-        Text(
-            text = "DISCORD BOT TOKEN",
-            color = NeonColors.TextSecondary,
-            fontSize = 10.sp,
-            
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        // Token input with neon border
-        NeonTokenInput(
-            value = token,
-            onValueChange = onTokenChange,
-            isValid = isTokenValid,
-            showToken = showToken,
-            onToggleVisibility = onToggleVisibility
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        // Validation hint
-        Text(
-            text = when {
-                token.isEmpty() -> "âŠ™ Paste your bot token from the Discord Developer Portal"
-                isTokenValid -> "âœ“ Token format looks valid"
-                else -> "âœ– Invalid token format â€” expected: Base64.Timestamp.HMAC"
-            },
-            color = when {
-                token.isEmpty() -> NeonColors.TextDim
-                isTokenValid -> NeonColors.NeonGreen
-                else -> NeonColors.NeonRed
-            },
-            fontSize = 11.sp,
-            
-        )
-
-        Spacer(Modifier.height(20.dp))
-
-        // Validate button
-        val validateButtonColor by animateColorAsState(
-            targetValue = if (isTokenValid) NeonColors.NeonGreen else NeonColors.NeonMagenta,
-            animationSpec = tween(durationMillis = 400),
-            label = "validateBtnColor"
-        )
-
-        Button(
-            onClick = onValidateAndProceed,
-            enabled = isTokenValid,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = validateButtonColor.copy(alpha = 0.15f),
-                contentColor = validateButtonColor,
-                disabledContainerColor = NeonColors.SurfaceBorder.copy(alpha = 0.3f),
-                disabledContentColor = NeonColors.TextDim
-            )
-        ) {
-            Text(
-                text = if (isTokenValid) "â–¸ VALIDATE & CONTINUE" else "â–¸ VALIDATE",
-                
-                fontWeight = FontWeight.Bold,
-                fontSize = 13.sp,
-                letterSpacing = 1.sp
-            )
-        }
-    }
-}
-
-// â”€â”€â”€ Neon Token Input Field â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun NeonTokenInput(
-    value: String,
-    onValueChange: (String) -> Unit,
-    isValid: Boolean,
-    showToken: Boolean,
-    onToggleVisibility: () -> Unit
-) {
-    val borderColor by animateColorAsState(
-        targetValue = when {
-            value.isEmpty() -> NeonColors.NeonCyan.copy(alpha = 0.4f)
-            isValid -> NeonColors.NeonGreen
-            else -> NeonColors.NeonMagenta
-        },
-        animationSpec = tween(durationMillis = 300),
-        label = "borderColor"
-    )
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(52.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .border(
-                width = 1.5.dp,
-                brush = Brush.linearGradient(
-                    colors = listOf(borderColor, borderColor.copy(alpha = 0.5f))
-                ),
-                shape = RoundedCornerShape(10.dp)
-            )
-            .background(NeonColors.InputBackground),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Lock icon
-        Text(
-            text = "ðŸ”‘",
-            fontSize = 16.sp,
-            modifier = Modifier.padding(start = 14.dp)
-        )
-
-        Spacer(Modifier.width(10.dp))
-
-        // Token text field
-        BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier
-                .weight(1f)
-                .padding(vertical = 4.dp),
-            textStyle = TextStyle(
-                color = NeonColors.TextPrimary,
-                fontSize = 13.sp,
-                
-            ),
-            singleLine = true,
-            cursorBrush = SolidColor(NeonColors.NeonCyan),
-            visualTransformation = if (showToken) VisualTransformation.None
-                else PasswordVisualTransformation('\u2022'),
-            decorationBox = { innerTextField ->
-                Box {
-                    if (value.isEmpty()) {
-                        Text(
-                            text = "NzM4NTk3\u2026",
-                            color = NeonColors.TextDim,
-                            fontSize = 13.sp,
-                            
-                        )
-                    }
-                    innerTextField()
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, tint = NeonColors.NeonCyan, modifier = Modifier.size(14.dp))
                 }
             }
-        )
-
-        Spacer(Modifier.width(4.dp))
-
-        // Visibility toggle
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onToggleVisibility)
-                .padding(6.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = if (showToken) "ðŸ™ˆ" else "ðŸ‘",
-                fontSize = 16.sp
-            )
         }
 
-        Spacer(Modifier.width(6.dp))
-    }
-}
-
-// â”€â”€â”€ Step 2: Config â€” Bot Name â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun ConfigStepContent(
-    botName: String,
-    onBotNameChange: (String) -> Unit,
-    onBack: () -> Unit,
-    onProceed: () -> Unit
-) {
-    Column(modifier = Modifier.padding(horizontal = 12.dp)) {
-        // Section label
-        Text(
-            text = "BOT NAME",
-            color = NeonColors.TextSecondary,
-            fontSize = 10.sp,
-            
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp
-        )
-
-        Spacer(Modifier.height(8.dp))
-
-        // Bot name input
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .border(
-                    width = 1.5.dp,
-                    brush = Brush.linearGradient(
-                        colors = listOf(
-                            NeonColors.NeonMagenta.copy(alpha = 0.5f),
-                            NeonColors.NeonCyan.copy(alpha = 0.5f)
-                        )
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                )
-                .background(NeonColors.InputBackground),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "ðŸ¤–",
-                fontSize = 16.sp,
-                modifier = Modifier.padding(start = 14.dp)
-            )
-
-            Spacer(Modifier.width(10.dp))
-
-            BasicTextField(
-                value = botName,
-                onValueChange = onBotNameChange,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(vertical = 4.dp, horizontal = 0.dp),
-                textStyle = TextStyle(
-                    color = NeonColors.TextPrimary,
-                    fontSize = 14.sp,
-                    
-                ),
-                singleLine = true,
-                cursorBrush = SolidColor(NeonColors.NeonMagenta),
-                decorationBox = { innerTextField ->
-                    Box {
-                        if (botName.isEmpty()) {
-                            Text(
-                                text = "My Awesome Bot",
-                                color = NeonColors.TextDim,
-                                fontSize = 14.sp,
-                                
-                            )
-                        }
-                        innerTextField()
-                    }
-                }
-            )
-
-            Spacer(Modifier.width(14.dp))
-        }
-
-        Spacer(Modifier.height(8.dp))
-
-        Text(
-            text = "This name will appear in your bot's dashboard and logs.",
-            color = NeonColors.TextDim,
-            fontSize = 11.sp,
-            
-        )
-
-        Spacer(Modifier.height(24.dp))
-
-        // Navigation buttons
+        // Step Progress
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Back button
-            OutlinedButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = NeonColors.TextSecondary
-                )
-            ) {
-                Text(
-                    text = "â—‚ BACK",
-                    
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.sp
-                )
-            }
-
-            // Continue button
-            Button(
-                onClick = onProceed,
-                enabled = botName.isNotBlank(),
-                modifier = Modifier
-                    .weight(1.5f)
-                    .height(48.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = NeonColors.NeonCyan.copy(alpha = 0.15f),
-                    contentColor = NeonColors.NeonCyan,
-                    disabledContainerColor = NeonColors.SurfaceBorder.copy(alpha = 0.3f),
-                    disabledContentColor = NeonColors.TextDim
-                )
-            ) {
-                Text(
-                    text = "CONTINUE â–¸",
-                    
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.sp
-                )
+            val steps = listOf(
+                Triple(DeployStep.CONNECT, if (lang == AppLang.ES) "Conectar" else "Connect", Icons.Default.Key),
+                Triple(DeployStep.CONFIG, if (lang == AppLang.ES) "Configurar" else "Config", Icons.Default.Settings),
+                Triple(DeployStep.DEPLOY, if (lang == AppLang.ES) "Desplegar" else "Deploy", Icons.Default.RocketLaunch)
+            )
+            steps.forEachIndexed { idx, (s, label, icon) ->
+                val done = s.ordinal < step.ordinal || (s == DeployStep.DEPLOY && deployComplete)
+                val active = s == step && !deployComplete
+                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    done -> NeonColors.NeonGreen.copy(alpha = 0.2f)
+                                    active -> NeonColors.NeonCyan.copy(alpha = 0.15f)
+                                    else -> NeonColors.SurfaceAlt
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (done) Icons.Default.Check else icon,
+                            contentDescription = null,
+                            tint = when {
+                                done -> NeonColors.NeonGreen
+                                active -> NeonColors.NeonCyan
+                                else -> NeonColors.TextDim
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        label,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (done) NeonColors.NeonGreen else if (active) NeonColors.NeonCyan else NeonColors.TextDim
+                    )
+                }
+                if (idx < 2) {
+                    HorizontalDivider(
+                        modifier = Modifier.width(24.dp),
+                        color = if (s.ordinal < step.ordinal) NeonColors.NeonGreen else NeonColors.BorderAlt
+                    )
+                }
             }
         }
-    }
-}
 
-// â”€â”€â”€ Step 3: Deploy â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun DeployStepContent(
-    botName: String,
-    isDeploying: Boolean,
-    deployComplete: Boolean,
-    onBack: () -> Unit,
-    onDeploy: () -> Unit
-) {
-    Column(
-        modifier = Modifier.padding(horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        // Summary card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .border(1.dp, NeonColors.SurfaceBorder, RoundedCornerShape(12.dp))
-                .background(NeonColors.SurfaceCard)
-                .padding(16.dp)
+        // Wizard Step Card
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = NeonColors.SurfaceAlt,
+            border = BorderStroke(1.dp, NeonColors.BorderAlt),
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Column {
-                Text(
-                    text = "DEPLOYMENT SUMMARY",
-                    color = NeonColors.NeonCyan,
-                    fontSize = 10.sp,
-                    
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                )
-                Spacer(Modifier.height(12.dp))
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                when (step) {
+                    DeployStep.CONNECT -> {
+                        Text(
+                            if (lang == AppLang.ES) "TOKEN DE DISCORD" else "DISCORD BOT TOKEN",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonColors.TextSecondary
+                        )
+                        OutlinedTextField(
+                            value = token,
+                            onValueChange = { token = it },
+                            placeholder = { Text("NzM4NTk3…", fontFamily = FontFamily.Monospace) },
+                            visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                            trailingIcon = {
+                                IconButton(onClick = { showToken = !showToken }) {
+                                    Icon(
+                                        if (showToken) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                        contentDescription = "Toggle visibility"
+                                    )
+                                }
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = when {
+                                    token.isEmpty() -> if (lang == AppLang.ES) "Pega tu token del Developer Portal" else "Paste your Discord bot token"
+                                    tokenValid -> if (lang == AppLang.ES) "Formato de token válido" else "Token format valid"
+                                    else -> if (lang == AppLang.ES) "Formato inválido" else "Invalid token format"
+                                },
+                                fontSize = 12.sp,
+                                color = if (token.isEmpty()) NeonColors.TextDim else if (tokenValid) NeonColors.NeonGreen else NeonColors.NeonRed
+                            )
+                            TextButton(onClick = {
+                                token = "MTIzNDU2Nzg5MDEyMzQ1Njc4OTA1Ng.G1a2B3.abcdefghijklmnopqrstuvwxyz0123456"
+                            }) {
+                                Text(
+                                    if (lang == AppLang.ES) "Usar demo" else "Fill demo",
+                                    color = NeonColors.NeonCyan,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = { step = DeployStep.CONFIG },
+                            enabled = tokenValid,
+                            colors = ButtonDefaults.buttonColors(containerColor = NeonColors.NeonGreen.copy(alpha = 0.2f)),
+                            modifier = Modifier.fillMaxWidth().height(46.dp)
+                        ) {
+                            Text(
+                                if (lang == AppLang.ES) "Validar y continuar" else "Validate & Continue",
+                                color = NeonColors.NeonGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
 
-                SummaryRow(label = "Bot Name", value = botName)
-                Spacer(Modifier.height(6.dp))
-                SummaryRow(label = "Token", value = "â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢")
-                Spacer(Modifier.height(6.dp))
-                SummaryRow(label = "Target", value = "Cloud (Auto-scaled)")
-                Spacer(Modifier.height(6.dp))
-                SummaryRow(label = "Region", value = "US-East (auto)")
+                    DeployStep.CONFIG -> {
+                        OutlinedTextField(
+                            value = botName,
+                            onValueChange = { botName = it },
+                            label = { Text(if (lang == AppLang.ES) "Nombre del bot" else "Bot Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = applicationId,
+                            onValueChange = { applicationId = it },
+                            label = { Text(if (lang == AppLang.ES) "ID de la aplicación" else "Application ID") },
+                            placeholder = { Text("1234567890123456789") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            if (lang == AppLang.ES) "ESPECIALIZACIÓN" else "SPECIALIZATION",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = NeonColors.TextSecondary
+                        )
+                        BotSpecialization.entries.forEach { spec ->
+                            val selected = specialization == spec
+                            Surface(
+                                onClick = { specialization = spec },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) NeonColors.NeonCyan.copy(alpha = 0.12f) else NeonColors.InputBg,
+                                border = BorderStroke(1.dp, if (selected) NeonColors.NeonCyan else NeonColors.BorderAlt),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = when (spec) {
+                                        BotSpecialization.MODERATION -> if (lang == AppLang.ES) "Moderación · AutoMod y logs" else "Moderation · AutoMod & logs"
+                                        BotSpecialization.MUSIC -> if (lang == AppLang.ES) "Música y Voz · Cola de audio" else "Music & Voice · Audio queue"
+                                        BotSpecialization.COMMUNITY -> if (lang == AppLang.ES) "Comunidad · Comandos y bienvenida" else "Community · Commands & welcome"
+                                        BotSpecialization.ALL_IN_ONE -> if (lang == AppLang.ES) "Todo en uno · Suite completa" else "All-in-One · Full suite"
+                                    },
+                                    color = NeonColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    modifier = Modifier.padding(12.dp)
+                                )
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { messageContentIntent = !messageContentIntent }
+                        ) {
+                            Checkbox(
+                                checked = messageContentIntent,
+                                onCheckedChange = { messageContentIntent = it }
+                            )
+                            Text(
+                                if (lang == AppLang.ES) "Message Content Intent activado" else "Message Content Intent enabled",
+                                color = NeonColors.TextSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                            OutlinedButton(onClick = { step = DeployStep.CONNECT }, modifier = Modifier.weight(1f)) {
+                                Text(if (lang == AppLang.ES) "Atrás" else "Back")
+                            }
+                            Button(
+                                onClick = { step = DeployStep.DEPLOY },
+                                enabled = botName.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonColors.BrandViolet),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (lang == AppLang.ES) "Continuar" else "Continue")
+                            }
+                        }
+                    }
+
+                    DeployStep.DEPLOY -> {
+                        Text(
+                            if (lang == AppLang.ES) "RESUMEN DE DESPLIEGUE" else "DEPLOYMENT SUMMARY",
+                            color = NeonColors.NeonCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text("${if (lang == AppLang.ES) "Nombre" else "Name"}: $botName", color = NeonColors.TextPrimary, fontSize = 13.sp)
+                        Text("ID: ${applicationId.ifBlank { "Auto" }}", color = NeonColors.TextMuted, fontSize = 13.sp)
+                        Text("${if (lang == AppLang.ES) "Especialización" else "Specialization"}: ${specialization.id}", color = NeonColors.TextMuted, fontSize = 13.sp)
+
+                        if (oauthUrl.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(onClick = {
+                                    clipboard.setText(AnnotatedString(oauthUrl))
+                                    copiedInvite = true
+                                }) {
+                                    Text(if (copiedInvite) "✓ Copiado" else "Copiar OAuth2", fontSize = 12.sp)
+                                }
+                                Button(onClick = {
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl))) }
+                                }) {
+                                    Text(if (lang == AppLang.ES) "Instalar" else "Install", fontSize = 12.sp)
+                                }
+                            }
+                        }
+
+                        if (deployComplete) {
+                            Text(
+                                if (lang == AppLang.ES) "✓ DESPLEGADO CORRECTAMENTE" else "✓ DEPLOYED SUCCESSFULLY",
+                                color = NeonColors.NeonGreen,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = onOpenDashboard,
+                                    colors = ButtonDefaults.buttonColors(containerColor = NeonColors.BrandViolet)
+                                ) {
+                                    Text(if (lang == AppLang.ES) "Ver en Dashboard" else "View Dashboard", fontSize = 12.sp)
+                                }
+                                OutlinedButton(onClick = {
+                                    step = DeployStep.CONNECT
+                                    botName = ""
+                                    applicationId = ""
+                                    token = ""
+                                    deployComplete = false
+                                }) {
+                                    Text(if (lang == AppLang.ES) "Crear otro" else "Create Another", fontSize = 12.sp)
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    if (!isDeploying) {
+                                        isDeploying = true
+                                        scope.launch {
+                                            delay(500L)
+                                            onDeploy(token, botName, applicationId, specialization, messageContentIntent)
+                                            isDeploying = false
+                                            deployComplete = true
+                                        }
+                                    }
+                                },
+                                enabled = !isDeploying,
+                                colors = ButtonDefaults.buttonColors(containerColor = NeonColors.NeonGreen),
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                            ) {
+                                Text(
+                                    if (isDeploying) (if (lang == AppLang.ES) "Desplegando…" else "Deploying…")
+                                    else (if (lang == AppLang.ES) "Desplegar en la nube" else "Deploy to Cloud"),
+                                    color = NeonColors.Background,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        Spacer(Modifier.height(24.dp))
-
-        // Deploy status
-        if (isDeploying && !deployComplete) {
-            // Deploying spinner
-            CircularProgressIndicator(
-                modifier = Modifier.size(32.dp),
-                color = NeonColors.NeonGreen,
-                strokeWidth = 2.dp
-            )
-            Spacer(Modifier.height(8.dp))
-            Text(
-                text = "Deployingâ€¦",
-                color = NeonColors.NeonGreen,
-                fontSize = 12.sp,
-                
-            )
-            Spacer(Modifier.height(16.dp))
-        }
-
-        if (deployComplete) {
-            Text(
-                text = "âœ“ DEPLOYED SUCCESSFULLY",
-                color = NeonColors.NeonGreen,
-                fontSize = 14.sp,
-                
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Spacer(Modifier.height(16.dp))
-        }
-
-        // â”€â”€ DEPLOY TO CLOUD â€” Glowing Neon Button â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-        if (!isDeploying && !deployComplete) {
-            GlowingDeployButton(onClick = onDeploy)
-
-            Spacer(Modifier.height(16.dp))
-
-            // Back button
-            OutlinedButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(44.dp),
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = NeonColors.TextSecondary
-                )
-            ) {
-                Text(
-                    text = "â—‚ BACK TO CONFIG",
-                    
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 12.sp,
-                    letterSpacing = 1.sp
-                )
-            }
-        }
-    }
-}
-
-// â”€â”€â”€ Summary Row â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun SummaryRow(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
+        // Managed Bots
         Text(
-            text = label.uppercase(),
+            "${if (lang == AppLang.ES) "BOTS GESTIONADOS" else "MANAGED BOTS"} (${bots.size})",
             color = NeonColors.TextDim,
             fontSize = 11.sp,
-            
-        )
-        Text(
-            text = value,
-            color = NeonColors.TextPrimary,
-            fontSize = 11.sp,
-            
             fontWeight = FontWeight.Bold
         )
-    }
-}
-
-// â”€â”€â”€ Glowing Neon Deploy Button â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”â”
-
-@Composable
-private fun GlowingDeployButton(onClick: () -> Unit) {
-    val infiniteTransition = rememberInfiniteTransition(label = "glowPulse")
-
-    // Pulsing alpha for glow effect
-    val glowAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.3f,
-        targetValue = 0.8f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "glowAlpha"
-    )
-
-    val neonGreen = NeonColors.NeonGreen
-    val neonCyan = NeonColors.NeonCyan
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(60.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .drawBehind {
-                // Outer glow layer
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            neonGreen.copy(alpha = glowAlpha * 0.3f),
-                            neonCyan.copy(alpha = glowAlpha * 0.3f)
+        bots.forEach { b ->
+            val selected = b.id == activeBotId
+            Surface(
+                onClick = { onSelectBot(b.id) },
+                shape = RoundedCornerShape(14.dp),
+                color = NeonColors.Surface,
+                border = BorderStroke(1.dp, if (selected) NeonColors.BrandViolet else NeonColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(b.botName, color = NeonColors.TextPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Text(
+                            "${b.specialization.id} · ${b.serverCount} servers · ${b.memberCount} members",
+                            color = NeonColors.TextMuted,
+                            fontSize = 12.sp
                         )
-                    ),
-                    cornerRadius = CornerRadius(12.dp.toPx())
-                )
-                // Neon border stroke
-                drawRoundRect(
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            neonGreen.copy(alpha = glowAlpha),
-                            neonCyan.copy(alpha = glowAlpha)
-                        )
-                    ),
-                    cornerRadius = CornerRadius(12.dp.toPx()),
-                    style = Stroke(width = 2.dp.toPx())
-                )
+                    }
+                    IconButton(onClick = { onDeleteBot(b.id) }) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete", tint = NeonColors.NeonRed)
+                    }
+                }
             }
-            .clickable(onClick = onClick)
-            .background(
-                Brush.horizontalGradient(
-                    colors = listOf(
-                        neonGreen.copy(alpha = 0.12f),
-                        neonCyan.copy(alpha = 0.12f)
-                    )
-                ),
-                shape = RoundedCornerShape(12.dp)
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = "ðŸš€  DEPLOY TO CLOUD",
-            color = NeonColors.NeonGreen,
-            fontSize = 16.sp,
-            
-            fontWeight = FontWeight.Bold,
-            letterSpacing = 2.sp,
-            textAlign = TextAlign.Center
-        )
+        }
+        Spacer(Modifier.height(72.dp))
     }
 }
