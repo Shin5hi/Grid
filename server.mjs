@@ -39,25 +39,34 @@ function pruneExpiredStates() {
   }
 }
 
-function getBaseUrl() {
+function getBaseUrl(req) {
+  const forwardedHost = String(req?.headers?.['x-forwarded-host'] || req?.headers?.host || '')
+    .split(',')[0]
+    .trim();
+  if (forwardedHost && !forwardedHost.startsWith('localhost') && !forwardedHost.startsWith('127.0.0.1')) {
+    const proto = String(req?.headers?.['x-forwarded-proto'] || 'https')
+      .split(',')[0]
+      .trim() || 'https';
+    return `${proto}://${forwardedHost}`;
+  }
   const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
   if (appUrl) return appUrl;
   const port = Number(process.env.DEFAULT_APP_PORT || 3000);
   return `http://localhost:${port}`;
 }
 
-function getDiscordCallbackUrl() {
-  return `${getBaseUrl()}/auth/discord/callback`;
+function getDiscordCallbackUrl(req) {
+  return `${getBaseUrl(req)}/auth/discord/callback`;
 }
 
-function getDiscordOAuthConfig() {
+function getDiscordOAuthConfig(req) {
   const clientId = (process.env.DISCORD_CLIENT_ID || '').trim();
   const clientSecret = (process.env.DISCORD_CLIENT_SECRET || '').trim();
   return {
     clientId,
     clientSecret,
     configured: Boolean(clientId && clientSecret),
-    callbackUrl: getDiscordCallbackUrl(),
+    callbackUrl: getDiscordCallbackUrl(req),
   };
 }
 
@@ -133,7 +142,7 @@ function sendPopupResultHtml(res, messagePayload, humanText, deepLinkUrl = '') {
     'Cache-Control': 'no-store',
   });
   res.end(`<!doctype html>
-<html lang="es">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -157,7 +166,7 @@ function sendPopupResultHtml(res, messagePayload, humanText, deepLinkUrl = '') {
 }
 
 async function handleDiscordCallback(req, res, searchParams) {
-  const config = getDiscordOAuthConfig();
+  const config = getDiscordOAuthConfig(req);
   const code = searchParams.get('code') || '';
   const state = searchParams.get('state') || '';
   const oauthError = searchParams.get('error') || '';
@@ -332,7 +341,12 @@ async function handleDiscordCallback(req, res, searchParams) {
 
 function createRequestHandler() {
   return (req, res) => {
-    const reqUrl = new URL(req.url || '/', 'http://localhost');
+    let reqUrl;
+    try {
+      reqUrl = new URL(req.url || '/', 'http://localhost');
+    } catch {
+      return sendJson(res, 400, { error: 'BAD_REQUEST' });
+    }
     const urlPath = reqUrl.pathname;
 
     if (urlPath === '/healthz' || urlPath === '/_health') {
@@ -340,7 +354,7 @@ function createRequestHandler() {
     }
 
     if (urlPath === '/api/auth/discord/status' && req.method === 'GET') {
-      const cfg = getDiscordOAuthConfig();
+      const cfg = getDiscordOAuthConfig(req);
       return sendJson(res, 200, {
         configured: cfg.configured,
         callbackUrl: cfg.callbackUrl,
@@ -348,7 +362,7 @@ function createRequestHandler() {
     }
 
     if (urlPath === '/api/auth/discord/url' && req.method === 'GET') {
-      const cfg = getDiscordOAuthConfig();
+      const cfg = getDiscordOAuthConfig(req);
       if (!cfg.configured) {
         return sendJson(res, 503, {
           error: 'OAUTH_NOT_CONFIGURED',
@@ -428,28 +442,102 @@ function createRequestHandler() {
       'Content-Type': contentType,
       'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
     });
-    fs.createReadStream(filePath).pipe(res);
+    const stream = fs.createReadStream(filePath);
+    stream.on('error', () => {
+      if (!res.headersSent) {
+        res.writeHead(500);
+      }
+      res.end();
+    });
+    stream.pipe(res);
   };
 }
 
-function listenOnPort(port) {
+const PID_FILE = '/tmp/grid-server.pid';
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function reclaimStaleServer() {
+  try {
+    if (!fs.existsSync(PID_FILE)) return;
+    const oldPid = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+    if (!isPidAlive(oldPid)) return;
+    process.kill(oldPid, 'SIGTERM');
+    const deadline = Date.now() + 1500;
+    while (Date.now() < deadline && isPidAlive(oldPid)) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    if (isPidAlive(oldPid)) {
+      try {
+        process.kill(oldPid, 'SIGKILL');
+      } catch {
+        // ignore
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } catch {
+    // ignore stale pid cleanup failure
+  }
+}
+
+function registerPidFile() {
+  try {
+    fs.writeFileSync(PID_FILE, String(process.pid), 'utf8');
+  } catch {
+    // ignore
+  }
+  const cleanup = () => {
+    try {
+      if (fs.existsSync(PID_FILE) && fs.readFileSync(PID_FILE, 'utf8').trim() === String(process.pid)) {
+        fs.unlinkSync(PID_FILE);
+      }
+    } catch {
+      // ignore
+    }
+    process.exit(0);
+  };
+  process.on('SIGTERM', cleanup);
+  process.on('SIGINT', cleanup);
+}
+
+function listenOnPort(port, { allowBusySkip = false, retries = 3 } = {}) {
   const server = http.createServer(createRequestHandler());
   server.on('error', (err) => {
     if (err && err.code === 'EADDRINUSE') {
-      console.log(`Port ${port} already in use (handled by proxy), skipping.`);
-      return;
+      if (allowBusySkip) {
+        console.log(`Port ${port} already in use (handled by proxy), skipping.`);
+        return;
+      }
+      if (retries > 0) {
+        setTimeout(() => listenOnPort(port, { allowBusySkip, retries: retries - 1 }), 250);
+        return;
+      }
+      console.error(`Primary port ${port} is busy.`);
+      process.exit(1);
     }
     console.error(`Server error on port ${port}:`, err);
   });
   server.listen(port, '0.0.0.0', () => {
     console.log(`Grid server listening on http://0.0.0.0:${port} (serving ${DIST_DIR})`);
   });
+  return server;
 }
 
+await reclaimStaleServer();
+registerPidFile();
+
 const primaryPort = Number(process.env.DEFAULT_APP_PORT || 3000);
-listenOnPort(primaryPort);
+listenOnPort(primaryPort, { allowBusySkip: false, retries: 5 });
 
 const envPort = Number(process.env.PORT || 0);
 if (envPort > 0 && envPort !== primaryPort) {
-  listenOnPort(envPort);
+  listenOnPort(envPort, { allowBusySkip: true, retries: 0 });
 }

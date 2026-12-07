@@ -309,7 +309,7 @@ fun AppNavigation(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { searchOpen = false }) { Text("Cerrar") }
+                TextButton(onClick = { searchOpen = false }) { Text("Close") }
             }
         )
     }

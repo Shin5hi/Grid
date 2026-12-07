@@ -341,7 +341,7 @@ export function OriginLoadingScreen({
                     required
                     value={discordUsername}
                     onChange={(e) => handleUsernameChange(e.target.value)}
-                    placeholder="@discord_user"
+                    placeholder=""
                     autoComplete="username"
                     className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#0F1015] border border-[#3a3c45] focus:border-[#5b6cf2] focus:outline-none text-sm text-white placeholder-[#6b7280]"
                   />
@@ -366,7 +366,7 @@ export function OriginLoadingScreen({
                         setSessionToken('');
                       }
                     }}
-                    placeholder="name@email.com or 123456789012345678"
+                    placeholder=""
                     autoComplete="email"
                     className="w-full h-9 pl-9 pr-3 rounded-xl bg-[#0F1015] border border-[#3a3c45] focus:border-[#5b6cf2] focus:outline-none text-sm text-white placeholder-[#6b7280]"
                   />

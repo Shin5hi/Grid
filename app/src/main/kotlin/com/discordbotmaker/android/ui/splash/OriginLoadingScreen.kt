@@ -540,7 +540,6 @@ private fun CoverDiscordAuthContent(
                     onValueChange = onUsernameChange,
                     leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = NeonColors.OriginBlue, modifier = Modifier.size(18.dp)) },
                     label = { Text("Discord account (@username) *", fontSize = 12.sp) },
-                    placeholder = { Text("@discord_user", fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -549,7 +548,6 @@ private fun CoverDiscordAuthContent(
                     onValueChange = onContactChange,
                     leadingIcon = { Icon(Icons.Default.AlternateEmail, contentDescription = null, tint = NeonColors.OriginBlue, modifier = Modifier.size(18.dp)) },
                     label = { Text("Email or Discord ID *", fontSize = 12.sp) },
-                    placeholder = { Text("name@email.com or 123456789012345678", fontSize = 12.sp) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

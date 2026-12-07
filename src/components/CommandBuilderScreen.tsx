@@ -1,6 +1,11 @@
 import { useState } from 'react';
-import { Cloud, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
+import { Check, Cloud, Layers, Pencil, Plus, Trash2, X, Zap } from 'lucide-react';
 import type { BotCommand, Language, ResponseType } from '../types/grid';
+import {
+  COMMAND_TEMPLATES,
+  templateToBotCommand,
+  type CommandTemplate,
+} from '../utils/gridHelpers';
 
 interface CommandBuilderScreenProps {
   lang: Language;
@@ -14,34 +19,29 @@ const RESPONSE_TYPES: {
   id: ResponseType;
   label: string;
   accent: string;
-  hintEs: string;
-  hintEn: string;
+  hint: string;
 }[] = [
   {
     id: 'TEXT',
     label: 'Text',
     accent: '#00E5FF',
-    hintEs: 'Escribe la respuesta de texto del bot…',
-    hintEn: "Type the bot's text reply…",
+    hint: "Type the bot's text reply…",
   },
   {
     id: 'EMBED',
     label: 'Embed',
     accent: '#BB86FC',
-    hintEs: 'Ingresa JSON de embed o descripción…',
-    hintEn: 'Enter embed JSON or description…',
+    hint: 'Enter embed JSON or description…',
   },
   {
     id: 'RANDOM_MEME',
     label: 'Random Meme',
     accent: '#FFD600',
-    hintEs: 'Ingresa nombre de subreddit (ej. memes)…',
-    hintEn: 'Enter subreddit name (e.g. memes)…',
+    hint: 'Enter subreddit name (e.g. memes)…',
   },
 ];
 
 export function CommandBuilderScreen({
-  lang,
   commands,
   onSaveCommand,
   onDeleteCommand,
@@ -74,31 +74,38 @@ export function CommandBuilderScreen({
     setDialogOpen(true);
   };
 
+  const handleUseTemplate = (tpl: CommandTemplate) => {
+    const existing = commands.find((c) => c.name === tpl.name) ?? null;
+    setEditingCommand(existing);
+    setCommandName(tpl.name);
+    setSelectedType(tpl.responseType);
+    setResponseContent(tpl.responseContent);
+    setNameError(null);
+    setDialogOpen(true);
+  };
+
+  const handleQuickAddTemplate = (tpl: CommandTemplate) => {
+    const existing = commands.find((c) => c.name === tpl.name);
+    onSaveCommand(templateToBotCommand(tpl), existing?.name);
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = commandName.trim().toLowerCase();
     if (!trimmed) {
-      setNameError(lang === 'es' ? 'El nombre no puede estar vacío' : 'Command name cannot be empty');
+      setNameError('Command name cannot be empty');
       return;
     }
     if (trimmed.includes(' ')) {
-      setNameError(lang === 'es' ? 'Sin espacios en el nombre' : 'No spaces allowed in command name');
+      setNameError('No spaces allowed in command name');
       return;
     }
     if (!/^[a-z0-9_-]+$/.test(trimmed)) {
-      setNameError(
-        lang === 'es'
-          ? 'Solo minúsculas, números, _ y -'
-          : 'Only lowercase letters, numbers, _ and -',
-      );
+      setNameError('Only lowercase letters, numbers, _ and -');
       return;
     }
     if (!editingCommand && commands.some((c) => c.name === trimmed)) {
-      setNameError(
-        lang === 'es'
-          ? `El comando '/${trimmed}' ya existe`
-          : `Command '/${trimmed}' already exists`,
-      );
+      setNameError(`Command '/${trimmed}' already exists`);
       return;
     }
     if (!responseContent.trim()) return;
@@ -132,9 +139,7 @@ export function CommandBuilderScreen({
       <div className="rounded-2xl bg-[#1E2024] border border-[#2E3136] p-5">
         <h1 className="text-lg font-bold tracking-wider text-[#5865F2]">COMMAND BUILDER</h1>
         <p className="mt-1 text-xs text-[#B5BAC1]">
-          {lang === 'es'
-            ? 'Crea y gestiona comandos personalizados visualmente.'
-            : 'Create and manage custom bot commands visually.'}
+          Create and manage custom bot commands visually.
         </p>
       </div>
 
@@ -142,32 +147,93 @@ export function CommandBuilderScreen({
       <div className="rounded-xl border border-[#2E3136] bg-[#1E2024] px-4 py-3 flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-[#B5BAC1]">
           <Zap className="w-4 h-4 text-[#00E5FF]" />
-          <span>{lang === 'es' ? 'COMANDOS REGISTRADOS' : 'REGISTERED COMMANDS'}</span>
+          <span>REGISTERED COMMANDS</span>
         </div>
         <span className="text-lg font-bold text-[#00E5FF] tabular-nums">{commands.length}</span>
       </div>
 
+      {/* Command Templates */}
+      <section className="space-y-2.5" aria-label="Command Templates">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[11px] font-bold tracking-wider text-[#B5BAC1]">
+            <Layers className="w-3.5 h-3.5 text-[#BB86FC]" />
+            <span>COMMAND TEMPLATES</span>
+          </div>
+          <span className="text-[11px] text-[#80848E]">Pre-built structures</span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {COMMAND_TEMPLATES.map((tpl) => {
+            const exists = commands.some((c) => c.name === tpl.name);
+            const typeMeta =
+              RESPONSE_TYPES.find((t) => t.id === tpl.responseType) ?? RESPONSE_TYPES[0];
+            return (
+              <div
+                key={tpl.id}
+                className="rounded-xl border border-[#2E3136] bg-[#1E2024] p-3.5 flex flex-col justify-between gap-3 hover:border-[#5865F2]/60 transition-colors"
+              >
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-white">/{tpl.name}</span>
+                    <span
+                      className="text-[10px] font-bold px-2 py-0.5 rounded border"
+                      style={{
+                        color: typeMeta.accent,
+                        borderColor: `${typeMeta.accent}4D`,
+                        backgroundColor: `${typeMeta.accent}1A`,
+                      }}
+                    >
+                      {typeMeta.label}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[#80848E]">{tpl.category}</div>
+                  <p className="text-xs text-[#B5BAC1] leading-snug">{tpl.description}</p>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleUseTemplate(tpl)}
+                    className="flex-1 h-8 rounded-lg border border-[#5865F2]/50 bg-[#5865F2]/15 hover:bg-[#5865F2]/25 text-[11px] font-bold text-[#A5B4FC] transition-colors"
+                  >
+                    {exists ? 'Customize' : 'Use Template'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleQuickAddTemplate(tpl)}
+                    aria-label={`Quick add /${tpl.name} template`}
+                    className={`h-8 px-2.5 rounded-lg border text-[11px] font-bold flex items-center gap-1 transition-colors ${
+                      exists
+                        ? 'border-[#57F287]/40 bg-[#57F287]/10 text-[#57F287]'
+                        : 'border-[#2E3136] bg-[#121316] hover:border-[#57F287]/50 text-[#B5BAC1] hover:text-[#57F287]'
+                    }`}
+                  >
+                    {exists ? <Check className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>{exists ? 'Added' : 'Add'}</span>
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Command List */}
       <section className="space-y-2">
-        <div className="text-[11px] font-bold tracking-wider text-[#B5BAC1]">
-          {lang === 'es' ? 'COMANDOS' : 'COMMANDS'}
-        </div>
+        <div className="text-[11px] font-bold tracking-wider text-[#B5BAC1]">COMMANDS</div>
 
         {commands.length === 0 ? (
           <div className="rounded-xl border border-[#2E3136] bg-[#1E2024] py-12 text-center space-y-1.5">
-            <div className="text-sm font-medium text-[#80848E]">
-              {lang === 'es' ? 'Aún no hay comandos' : 'No commands yet'}
-            </div>
+            <div className="text-sm font-medium text-[#80848E]">No commands yet</div>
             <div className="text-xs text-[#80848E]/70">
-              {lang === 'es'
-                ? "Pulsa '+ Añadir comando' para crear uno"
-                : "Click '+ Add Command' below to create one"}
+              Select a template above or click '+ Add Command' below to create one
             </div>
           </div>
         ) : (
           <div className="rounded-xl border border-[#2E3136] bg-[#1E2024] divide-y divide-[#2E3136]">
             {commands.map((cmd) => {
-              const typeMeta = RESPONSE_TYPES.find((t) => t.id === cmd.responseType) ?? RESPONSE_TYPES[0];
+              const typeMeta =
+                RESPONSE_TYPES.find((t) => t.id === cmd.responseType) ?? RESPONSE_TYPES[0];
               return (
                 <div
                   key={cmd.name}
@@ -227,7 +293,7 @@ export function CommandBuilderScreen({
           className="w-full h-12 rounded-xl bg-[#5865F2]/15 border border-[#5865F2]/40 text-[#5865F2] hover:bg-[#5865F2]/25 font-bold text-xs tracking-wider uppercase flex items-center justify-center gap-2 transition-colors"
         >
           <Plus className="w-4 h-4" />
-          <span>{lang === 'es' ? 'Añadir comando' : 'Add Command'}</span>
+          <span>Add Command</span>
         </button>
 
         <button
@@ -238,17 +304,7 @@ export function CommandBuilderScreen({
         >
           <Cloud className="w-4 h-4" />
           <span>
-            {isSyncing
-              ? lang === 'es'
-                ? 'Sincronizando…'
-                : 'Syncing to cloud…'
-              : syncedMessage
-                ? lang === 'es'
-                  ? 'Guardado en la nube'
-                  : 'Saved to Cloud'
-                : lang === 'es'
-                  ? 'Guardar en la nube'
-                  : 'Save to Cloud'}
+            {isSyncing ? 'Syncing to cloud…' : syncedMessage ? 'Saved to Cloud' : 'Save to Cloud'}
           </span>
         </button>
       </div>
@@ -266,17 +322,12 @@ export function CommandBuilderScreen({
           >
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-bold tracking-wider text-[#5865F2] uppercase">
-                {editingCommand
-                  ? lang === 'es'
-                    ? 'Editar comando'
-                    : 'Edit Command'
-                  : lang === 'es'
-                    ? 'Nuevo comando'
-                    : 'New Command'}
+                {editingCommand ? 'Edit Command' : 'New Command'}
               </h2>
               <button
                 type="button"
                 onClick={() => setDialogOpen(false)}
+                aria-label="Close command dialog"
                 className="text-[#B5BAC1] hover:text-white"
               >
                 <X className="w-4 h-4" />
@@ -284,8 +335,11 @@ export function CommandBuilderScreen({
             </div>
 
             <div>
-              <label className="block text-[10px] font-bold tracking-wider text-[#B5BAC1] uppercase">
-                {lang === 'es' ? 'NOMBRE DEL COMANDO' : 'COMMAND NAME'}
+              <label
+                htmlFor="command-name-input"
+                className="block text-[10px] font-bold tracking-wider text-[#B5BAC1] uppercase"
+              >
+                COMMAND NAME
               </label>
               <div
                 className={`mt-1.5 flex items-center h-11 rounded-lg border bg-[#121316] px-3 ${
@@ -294,6 +348,7 @@ export function CommandBuilderScreen({
               >
                 <span className="text-[#5865F2] font-bold mr-1">/</span>
                 <input
+                  id="command-name-input"
                   type="text"
                   disabled={Boolean(editingCommand)}
                   value={commandName}
@@ -301,7 +356,7 @@ export function CommandBuilderScreen({
                     setCommandName(e.target.value.toLowerCase().slice(0, 32));
                     setNameError(null);
                   }}
-                  placeholder="ping, hello, meme"
+                  placeholder="ping, kick, poll"
                   className="flex-1 bg-transparent text-sm text-white placeholder-[#80848E] disabled:text-[#80848E] focus:outline-none"
                 />
               </div>
@@ -310,7 +365,7 @@ export function CommandBuilderScreen({
 
             <div>
               <div className="text-[10px] font-bold tracking-wider text-[#B5BAC1] uppercase mb-1.5">
-                {lang === 'es' ? 'TIPO DE RESPUESTA' : 'RESPONSE TYPE'}
+                RESPONSE TYPE
               </div>
               <div className="grid grid-cols-3 gap-2">
                 {RESPONSE_TYPES.map((type) => {
@@ -336,24 +391,24 @@ export function CommandBuilderScreen({
 
             <div>
               <div className="flex items-center justify-between">
-                <label className="block text-[10px] font-bold tracking-wider text-[#B5BAC1] uppercase">
-                  {lang === 'es' ? 'CONTENIDO DE RESPUESTA' : 'RESPONSE CONTENT'}
+                <label
+                  htmlFor="command-response-input"
+                  className="block text-[10px] font-bold tracking-wider text-[#B5BAC1] uppercase"
+                >
+                  RESPONSE CONTENT
                 </label>
                 <span className="text-[10px] text-[#80848E] tabular-nums">
                   {responseContent.length}/500
                 </span>
               </div>
               <textarea
+                id="command-response-input"
                 rows={4}
                 required
                 maxLength={500}
                 value={responseContent}
                 onChange={(e) => setResponseContent(e.target.value.slice(0, 500))}
-                placeholder={
-                  lang === 'es'
-                    ? RESPONSE_TYPES.find((t) => t.id === selectedType)?.hintEs
-                    : RESPONSE_TYPES.find((t) => t.id === selectedType)?.hintEn
-                }
+                placeholder={RESPONSE_TYPES.find((t) => t.id === selectedType)?.hint}
                 className="mt-1.5 w-full rounded-lg border border-[#2E3136] bg-[#121316] p-3 text-sm text-white placeholder-[#80848E] focus:outline-none focus:border-[#5865F2]"
               />
             </div>
@@ -364,19 +419,13 @@ export function CommandBuilderScreen({
                 onClick={() => setDialogOpen(false)}
                 className="px-4 py-2 rounded-lg border border-[#2E3136] text-xs font-bold text-[#B5BAC1] hover:text-white"
               >
-                {lang === 'es' ? 'CANCELAR' : 'CANCEL'}
+                CANCEL
               </button>
               <button
                 type="submit"
                 className="px-4 py-2 rounded-lg bg-[#57F287]/20 text-[#57F287] border border-[#57F287]/40 text-xs font-bold hover:bg-[#57F287]/30"
               >
-                {editingCommand
-                  ? lang === 'es'
-                    ? 'ACTUALIZAR'
-                    : 'UPDATE'
-                  : lang === 'es'
-                    ? 'GUARDAR'
-                    : 'SAVE'}
+                {editingCommand ? 'UPDATE' : 'SAVE'}
               </button>
             </div>
           </form>
