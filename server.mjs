@@ -349,7 +349,7 @@ function createRequestHandler() {
     }
     const urlPath = reqUrl.pathname;
 
-    if (urlPath === '/healthz' || urlPath === '/_health') {
+    if (urlPath === '/healthz' || urlPath === '/_health' || urlPath === '/_ah/health') {
       return sendJson(res, 200, { ok: true });
     }
 
@@ -453,7 +453,8 @@ function createRequestHandler() {
   };
 }
 
-const PID_FILE = '/tmp/grid-server.pid';
+const primaryPort = Number(process.env.DEFAULT_APP_PORT || process.env.PORT || 3000);
+const PID_FILE = `/tmp/grid-server-${primaryPort}.pid`;
 
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
@@ -534,7 +535,6 @@ function listenOnPort(port, { allowBusySkip = false, retries = 3 } = {}) {
 await reclaimStaleServer();
 registerPidFile();
 
-const primaryPort = Number(process.env.DEFAULT_APP_PORT || 3000);
 listenOnPort(primaryPort, { allowBusySkip: false, retries: 5 });
 
 const envPort = Number(process.env.PORT || 0);
