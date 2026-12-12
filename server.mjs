@@ -130,7 +130,7 @@ function sendPopupResultHtml(res, messagePayload, humanText, deepLinkUrl = '') {
     ? `window.location.href = ${JSON.stringify(deepLinkUrl).replace(/</g, '\\u003c')};`
     : `
       if (window.opener) {
-        window.opener.postMessage(${serialized}, '*');
+        window.opener.postMessage(${serialized}, window.location.origin);
         window.close();
       } else {
         window.location.href = '/';
