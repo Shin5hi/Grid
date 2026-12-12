@@ -50,12 +50,7 @@ export function OriginLoadingScreen({
 
   useEffect(() => {
     const handleOAuthMessage = async (event: MessageEvent) => {
-      const origin = event.origin;
-      if (
-        origin !== window.location.origin &&
-        !origin.endsWith('.run.app') &&
-        !origin.includes('localhost')
-      ) {
+      if (event.origin !== window.location.origin) {
         return;
       }
 
